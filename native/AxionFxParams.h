@@ -121,6 +121,8 @@ enum ParamId : int32_t {
     // Miku-Picked UI: the 9-band Equalizer app (band << 16 | tenths of a dB)
     PARAM_SOUND_EQ_ENABLE = 0x1400,
     PARAM_SOUND_EQ_BAND_GAIN = 0x1401,
+    // Miku-Picked UI: Dual Speaker Sub+Mid-High split-band limiter crossover (0 = off, 60..250 Hz)
+    PARAM_DUAL_CROSSOVER_HZ = 0x1500,
 };
 
 static constexpr int32_t PARAM_GROUP_MASK = 0xFF00;

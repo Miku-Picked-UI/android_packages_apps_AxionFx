@@ -61,6 +61,33 @@ void AxionFxEngine::configure(float sampleRate) {
     mFirEq.configure(sampleRate);
     mSoundEq.configure(sampleRate);
     mSteamSpatial.configure(sampleRate);
+    mLimiterHigh.configure(sampleRate);
+    updateDualCrossover();
+}
+
+void AxionFxEngine::updateDualCrossover() {
+    if (mDualCrossoverHz <= 0) {
+        mDualLpL1.reset();
+        mDualLpL2.reset();
+        mDualLpR1.reset();
+        mDualLpR2.reset();
+        mDualHpL1.reset();
+        mDualHpL2.reset();
+        mDualHpR1.reset();
+        mDualHpR2.reset();
+        mLimiterHigh.reset();
+        return;
+    }
+    constexpr float kButterworthQ = 0.70710678f;
+    const float fc = std::clamp(static_cast<float>(mDualCrossoverHz), 40.0f, mSampleRate * 0.4f);
+    mDualLpL1.configure(BiquadType::LOWPASS, mSampleRate, fc, 0.0f, kButterworthQ);
+    mDualLpL2.configure(BiquadType::LOWPASS, mSampleRate, fc, 0.0f, kButterworthQ);
+    mDualLpR1.configure(BiquadType::LOWPASS, mSampleRate, fc, 0.0f, kButterworthQ);
+    mDualLpR2.configure(BiquadType::LOWPASS, mSampleRate, fc, 0.0f, kButterworthQ);
+    mDualHpL1.configure(BiquadType::HIGHPASS, mSampleRate, fc, 0.0f, kButterworthQ);
+    mDualHpL2.configure(BiquadType::HIGHPASS, mSampleRate, fc, 0.0f, kButterworthQ);
+    mDualHpR1.configure(BiquadType::HIGHPASS, mSampleRate, fc, 0.0f, kButterworthQ);
+    mDualHpR2.configure(BiquadType::HIGHPASS, mSampleRate, fc, 0.0f, kButterworthQ);
 }
 
 void AxionFxEngine::process(float* in, float* out, int samples) {
@@ -122,7 +149,30 @@ void AxionFxEngine::process(float* in, float* out, int samples) {
         }
     }
 
-    mLimiter.process(out, frames);
+    if (mDualCrossoverHz > 0 && mLimiter.isEnabled()) {
+        // Miku-Picked UI: split-band limiting in Dual Speaker Sub+Mid-High mode so
+        // strong bass peaks never duck the mid-high speaker, with 0.5x (-6 dB) headroom
+        // through 16-bit REMOTE_SUBMIX (restored by PickedDualSpeaker after the split).
+        if (static_cast<int>(mDualLowBuf.size()) < samples) {
+            mDualLowBuf.resize(samples);
+            mDualHighBuf.resize(samples);
+        }
+        for (int f = 0; f < frames; ++f) {
+            const float l = out[f * 2];
+            const float r = out[f * 2 + 1];
+            mDualLowBuf[f * 2] = mDualLpL2.process(mDualLpL1.process(l));
+            mDualLowBuf[f * 2 + 1] = mDualLpR2.process(mDualLpR1.process(r));
+            mDualHighBuf[f * 2] = mDualHpL2.process(mDualHpL1.process(l));
+            mDualHighBuf[f * 2 + 1] = mDualHpR2.process(mDualHpR1.process(r));
+        }
+        mLimiter.process(mDualLowBuf.data(), frames);
+        mLimiterHigh.process(mDualHighBuf.data(), frames);
+        for (int i = 0; i < samples; ++i) {
+            out[i] = 0.5f * (mDualLowBuf[i] + mDualHighBuf[i]);
+        }
+    } else {
+        mLimiter.process(out, frames);
+    }
 }
 
 void AxionFxEngine::setMasterEnabled(bool enabled) {
@@ -186,12 +236,19 @@ void AxionFxEngine::setParameter(int32_t paramId, int32_t value) {
 
         case PARAM_LIMITER_ENABLE:
             mLimiter.setEnabled(value != 0);
+            mLimiterHigh.setEnabled(value != 0);
             break;
         case PARAM_LIMITER_THRESHOLD:
             mLimiter.setThreshold(static_cast<float>(value));
+            mLimiterHigh.setThreshold(static_cast<float>(value));
             break;
         case PARAM_LIMITER_RELEASE:
             mLimiter.setRelease(static_cast<float>(value));
+            mLimiterHigh.setRelease(static_cast<float>(value));
+            break;
+        case PARAM_DUAL_CROSSOVER_HZ:
+            mDualCrossoverHz = (value >= 40) ? std::clamp(value, 40, 250) : 0;
+            updateDualCrossover();
             break;
 
         case PARAM_REVERB_ENABLE:

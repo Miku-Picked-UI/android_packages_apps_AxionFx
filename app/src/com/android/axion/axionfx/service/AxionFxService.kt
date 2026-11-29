@@ -24,6 +24,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.database.ContentObserver
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -32,6 +33,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import com.android.axion.axionfx.AxionFxActivity
 import com.android.axion.axionfx.R
@@ -67,6 +69,19 @@ class AxionFxService : Service() {
     private var lastPlaybackActive = false
 
     private val evalRunnable = Runnable { evaluateRoutingChange() }
+
+    private val dualSpeakerObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            syncDualSpeakerLimiter()
+        }
+    }
+
+    private val dualSpeakerPrefListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_MASTER_ENABLED || key == KEY_LIMITER_ENABLED) {
+                syncDualSpeakerLimiter()
+            }
+        }
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) {
@@ -119,11 +134,23 @@ class AxionFxService : Service() {
         }
 
         scheduleRoutingEval()
+
+        prefs.registerOnSharedPreferenceChangeListener(dualSpeakerPrefListener)
+        for (key in arrayOf(
+            KEY_DUAL_SPEAKER_ACTIVE,
+            KEY_DUAL_SPEAKER_MODE,
+            KEY_DUAL_SPEAKER_CROSSOVER_HZ
+        )) {
+            contentResolver.registerContentObserver(
+                Settings.System.getUriFor(key), false, dualSpeakerObserver
+            )
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                resetDualSpeakerLimiter()
                 AxionFxController.setMasterEnabled(false)
                 AxionFxController.setServiceReady(false)
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -140,6 +167,9 @@ class AxionFxService : Service() {
 
     override fun onDestroy() {
         instance = null
+        resetDualSpeakerLimiter()
+        prefs.unregisterOnSharedPreferenceChangeListener(dualSpeakerPrefListener)
+        contentResolver.unregisterContentObserver(dualSpeakerObserver)
         audioManager?.unregisterAudioDeviceCallback(deviceCallback)
         audioManager?.unregisterAudioPlaybackCallback(audioPlaybackCallback)
         routingHandler.removeCallbacks(evalRunnable)
@@ -303,6 +333,38 @@ class AxionFxService : Service() {
         val masterEnabled = prefs.getBoolean(KEY_MASTER_ENABLED, true)
         _masterEnabled.value = masterEnabled
         AxionFxController.setMasterEnabled(masterEnabled)
+        syncDualSpeakerLimiter()
+    }
+
+    internal fun syncDualSpeakerLimiter() {
+        val active = Settings.System.getInt(contentResolver, KEY_DUAL_SPEAKER_ACTIVE, 0) == 1
+        val mode = Settings.System.getInt(contentResolver, KEY_DUAL_SPEAKER_MODE, 0)
+        val masterEnabled = _masterEnabled.value && prefs.getBoolean(KEY_MASTER_ENABLED, true)
+        val limiterEnabled = prefs.getBoolean(KEY_LIMITER_ENABLED, true)
+        if (active && mode == 1 && masterEnabled && limiterEnabled) {
+            val hz = Settings.System.getInt(contentResolver, KEY_DUAL_SPEAKER_CROSSOVER_HZ, 100)
+                .coerceIn(60, 250)
+            AxionFxController.setDualCrossoverHz(hz)
+            setDualAxionHeadroom(true)
+        } else {
+            resetDualSpeakerLimiter()
+        }
+    }
+
+    private fun resetDualSpeakerLimiter() {
+        AxionFxController.setDualCrossoverHz(0)
+        setDualAxionHeadroom(false)
+    }
+
+    private fun setDualAxionHeadroom(enabled: Boolean) {
+        val want = if (enabled) 1 else 0
+        try {
+            val cur = Settings.System.getInt(contentResolver, KEY_DUAL_AXION_HEADROOM, 0)
+            if (cur != want) {
+                Settings.System.putInt(contentResolver, KEY_DUAL_AXION_HEADROOM, want)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun createNotificationChannel() {
@@ -388,6 +450,10 @@ class AxionFxService : Service() {
         const val KEY_OUTPUT_GAIN = "output_gain"
         const val KEY_MEDIA_ONLY = "media_only_mode"
         const val KEY_AUTO_SWITCH = "device_profile_auto_switch"
+        private const val KEY_DUAL_SPEAKER_ACTIVE = "picked_dual_speaker_active"
+        private const val KEY_DUAL_SPEAKER_MODE = "picked_dual_speaker_mode"
+        private const val KEY_DUAL_SPEAKER_CROSSOVER_HZ = "picked_dual_speaker_crossover_hz"
+        private const val KEY_DUAL_AXION_HEADROOM = "picked_dual_axion_headroom"
         private const val TAG = "AxionFxService"
         private const val ROUTING_DEBOUNCE_MS = 250L
         private const val HEARTBEAT_PARAM = 0x103
@@ -418,6 +484,7 @@ class AxionFxService : Service() {
         fun updateMasterEnabledFlow(enabled: Boolean) {
             _masterEnabled.value = enabled
             AxionFxController.setServiceReady(enabled);
+            instance?.syncDualSpeakerLimiter()
         }
 
         fun primeFromContext(context: Context) {

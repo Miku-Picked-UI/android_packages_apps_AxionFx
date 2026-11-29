@@ -17,6 +17,7 @@
 #pragma once
 
 #include "AxionFxParams.h"
+#include "dsp/Biquad.h"
 #include "effects/AutoGainControl.h"
 #include "effects/BassBoost.h"
 #include "effects/Compressor.h"
@@ -37,6 +38,7 @@
 #include "effects/SoundEqualizer.h"
 #include "effects/SteamSpatial.h"
 #include <atomic>
+#include <vector>
 
 namespace axionfx {
 
@@ -75,6 +77,13 @@ private:
     Crossfeed mCrossfeed;
     DiffSurround mDiffSurround;
     Limiter mLimiter;
+    Limiter mLimiterHigh;
+    int mDualCrossoverHz = 0;
+    Biquad mDualLpL1, mDualLpL2, mDualLpR1, mDualLpR2;
+    Biquad mDualHpL1, mDualHpL2, mDualHpR1, mDualHpR2;
+    std::vector<float> mDualLowBuf;
+    std::vector<float> mDualHighBuf;
+    void updateDualCrossover();
     MultibandCompressor mMultibandComp;
     Exciter mExciter;
     Clarity mClarity;

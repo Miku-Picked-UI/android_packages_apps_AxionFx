@@ -192,6 +192,9 @@ object AxionFxController {
     fun setSoundEqBandGain(band: Int, tenthsDb: Int) =
         setParameter(0x1401, (band shl 16) or (tenthsDb and 0xFFFF))
 
+    // Miku-Picked UI: Dual Speaker split-band limiter crossover (0 = disabled, 40..250 Hz)
+    fun setDualCrossoverHz(hz: Int) = setParameter(0x1500, hz)
+
     fun setSpatialEnabled(enabled: Boolean) = setParameter(0x1000, if (enabled) 1 else 0)
     fun setSpatialWidth(percent: Int) = setParameter(0x1001, percent)
     fun setSpatialBlend(percent: Int) = setParameter(0x1003, percent)
