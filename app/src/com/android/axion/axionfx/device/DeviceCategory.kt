@@ -26,6 +26,7 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
+import android.provider.Settings
 
 enum class DeviceCategory(val prefKey: String) {
     SPEAKER("device_profile_speaker"),
@@ -106,6 +107,9 @@ enum class DeviceCategory(val prefKey: String) {
             routedOutput(context).category
 
         fun routedOutput(context: Context): RoutedOutput {
+            if (Settings.System.getInt(context.contentResolver, "picked_dual_speaker_active", 0) == 1) {
+                return RoutedOutput(OTHER, "Dual Speakers")
+            }
             val am = context.getSystemService(AudioManager::class.java)
                 ?: return RoutedOutput(SPEAKER, null)
             val attrs = AudioAttributes.Builder()
@@ -116,6 +120,9 @@ enum class DeviceCategory(val prefKey: String) {
                 .getOrNull()
                 ?.firstOrNull { it.isSink }
             if (routed != null) {
+                if (routed.type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX) {
+                    return RoutedOutput(OTHER, "Dual Speakers")
+                }
                 return RoutedOutput(fromDeviceType(routed.type), cleanName(routed))
             }
             val attached = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
