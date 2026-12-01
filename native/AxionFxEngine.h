@@ -71,8 +71,11 @@ private:
     StereoWidener mStereoWidener;
     Reverb mReverb;
     Compressor mCompressor;
+    Compressor mCompressorHigh;
     TubeSimulator mTubeSimulator;
+    TubeSimulator mTubeSimulatorHigh;
     AutoGainControl mAgc;
+    AutoGainControl mAgcHigh;
     Convolver mConvolver;
     Crossfeed mCrossfeed;
     DiffSurround mDiffSurround;
@@ -84,6 +87,7 @@ private:
     std::vector<float> mDualLowBuf;
     std::vector<float> mDualHighBuf;
     void updateDualCrossover();
+    void applyOutputGain(float* buf, int frames, bool softClip);
     MultibandCompressor mMultibandComp;
     Exciter mExciter;
     Clarity mClarity;

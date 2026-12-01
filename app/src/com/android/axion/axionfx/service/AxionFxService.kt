@@ -340,8 +340,7 @@ class AxionFxService : Service() {
         val active = Settings.System.getInt(contentResolver, KEY_DUAL_SPEAKER_ACTIVE, 0) == 1
         val mode = Settings.System.getInt(contentResolver, KEY_DUAL_SPEAKER_MODE, 0)
         val masterEnabled = _masterEnabled.value && prefs.getBoolean(KEY_MASTER_ENABLED, true)
-        val limiterEnabled = prefs.getBoolean(KEY_LIMITER_ENABLED, true)
-        if (active && mode == 1 && masterEnabled && limiterEnabled) {
+        if (active && mode == 1 && masterEnabled) {
             val hz = Settings.System.getInt(contentResolver, KEY_DUAL_SPEAKER_CROSSOVER_HZ, 100)
                 .coerceIn(60, 250)
             AxionFxController.setDualCrossoverHz(hz)

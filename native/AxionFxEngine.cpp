@@ -62,6 +62,9 @@ void AxionFxEngine::configure(float sampleRate) {
     mSoundEq.configure(sampleRate);
     mSteamSpatial.configure(sampleRate);
     mLimiterHigh.configure(sampleRate);
+    mCompressorHigh.configure(sampleRate);
+    mTubeSimulatorHigh.configure(sampleRate);
+    mAgcHigh.configure(sampleRate);
     updateDualCrossover();
 }
 
@@ -76,6 +79,9 @@ void AxionFxEngine::updateDualCrossover() {
         mDualHpR1.reset();
         mDualHpR2.reset();
         mLimiterHigh.reset();
+        mCompressorHigh.reset();
+        mTubeSimulatorHigh.reset();
+        mAgcHigh.reset();
         return;
     }
     constexpr float kButterworthQ = 0.70710678f;
@@ -116,8 +122,6 @@ void AxionFxEngine::process(float* in, float* out, int samples) {
     mDynamicSystem.process(out, frames);
     mExciter.process(out, frames);
     mClarity.process(out, frames);
-    mTubeSimulator.process(out, frames);
-    mCompressor.process(out, frames);
     mMultibandComp.process(out, frames);
     mConvolver.process(out, frames);
     mReverb.process(out, frames);
@@ -125,34 +129,13 @@ void AxionFxEngine::process(float* in, float* out, int samples) {
     mDiffSurround.process(out, frames);
     mCrossfeed.process(out, frames);
     mSteamSpatial.process(out, frames);
-    mAgc.process(out, frames);
 
-    if (mOutputGain != 1.0f || mPanL != 1.0f || mPanR != 1.0f) {
-        float gainL = mOutputGain * mPanL;
-        float gainR = mOutputGain * mPanR;
-        for (int f = 0; f < frames; ++f) {
-            float l = out[f * 2] * gainL;
-            float r = out[f * 2 + 1] * gainR;
-            // Miku-Picked UI: with the limiter on, leave the peaks to it (float headroom)
-            // rather than saturating them here first.
-            if (mLimiter.isEnabled()) {
-                out[f * 2] = l;
-                out[f * 2 + 1] = r;
-                continue;
-            }
-            if (l > 1.0f) { float x = l - 1.0f; l = 1.0f - x / (x + 1.0f); }
-            else if (l < -1.0f) { float x = -l - 1.0f; l = -(1.0f - x / (x + 1.0f)); }
-            if (r > 1.0f) { float x = r - 1.0f; r = 1.0f - x / (x + 1.0f); }
-            else if (r < -1.0f) { float x = -r - 1.0f; r = -(1.0f - x / (x + 1.0f)); }
-            out[f * 2] = l;
-            out[f * 2 + 1] = r;
-        }
-    }
-
-    if (mDualCrossoverHz > 0 && mLimiter.isEnabled()) {
-        // Miku-Picked UI: split-band limiting in Dual Speaker Sub+Mid-High mode so
-        // strong bass peaks never duck the mid-high speaker, with 0.5x (-6 dB) headroom
-        // through 16-bit REMOTE_SUBMIX (restored by PickedDualSpeaker after the split).
+    if (mDualCrossoverHz > 0) {
+        // Miku-Picked UI: in Dual Speaker Sub+Mid-High mode, split BEFORE every full-band
+        // dynamics/nonlinear stage (Tube, Compressor, AGC, OutputGain soft-clip, Limiter) so
+        // heavy bass peaks can never duck or modulate the mid-high speaker. Output is scaled
+        // by 0.5x (-6 dB) to keep full headroom through 16-bit REMOTE_SUBMIX (restored 2.0x
+        // by PickedDualSpeaker after its crossover split).
         if (static_cast<int>(mDualLowBuf.size()) < samples) {
             mDualLowBuf.resize(samples);
             mDualHighBuf.resize(samples);
@@ -165,13 +148,48 @@ void AxionFxEngine::process(float* in, float* out, int samples) {
             mDualHighBuf[f * 2] = mDualHpL2.process(mDualHpL1.process(l));
             mDualHighBuf[f * 2 + 1] = mDualHpR2.process(mDualHpR1.process(r));
         }
+        const bool softClip = !mLimiter.isEnabled();
+        mTubeSimulator.process(mDualLowBuf.data(), frames);
+        mCompressor.process(mDualLowBuf.data(), frames);
+        mAgc.process(mDualLowBuf.data(), frames);
+        applyOutputGain(mDualLowBuf.data(), frames, softClip);
         mLimiter.process(mDualLowBuf.data(), frames);
+
+        mTubeSimulatorHigh.process(mDualHighBuf.data(), frames);
+        mCompressorHigh.process(mDualHighBuf.data(), frames);
+        mAgcHigh.process(mDualHighBuf.data(), frames);
+        applyOutputGain(mDualHighBuf.data(), frames, softClip);
         mLimiterHigh.process(mDualHighBuf.data(), frames);
+
         for (int i = 0; i < samples; ++i) {
             out[i] = 0.5f * (mDualLowBuf[i] + mDualHighBuf[i]);
         }
     } else {
+        mTubeSimulator.process(out, frames);
+        mCompressor.process(out, frames);
+        mAgc.process(out, frames);
+        applyOutputGain(out, frames, !mLimiter.isEnabled());
         mLimiter.process(out, frames);
+    }
+}
+
+void AxionFxEngine::applyOutputGain(float* buf, int frames, bool softClip) {
+    if (mOutputGain == 1.0f && mPanL == 1.0f && mPanR == 1.0f) {
+        return;
+    }
+    const float gainL = mOutputGain * mPanL;
+    const float gainR = mOutputGain * mPanR;
+    for (int f = 0; f < frames; ++f) {
+        float l = buf[f * 2] * gainL;
+        float r = buf[f * 2 + 1] * gainR;
+        if (softClip) {
+            if (l > 1.0f) { float x = l - 1.0f; l = 1.0f - x / (x + 1.0f); }
+            else if (l < -1.0f) { float x = -l - 1.0f; l = -(1.0f - x / (x + 1.0f)); }
+            if (r > 1.0f) { float x = r - 1.0f; r = 1.0f - x / (x + 1.0f); }
+            else if (r < -1.0f) { float x = -r - 1.0f; r = -(1.0f - x / (x + 1.0f)); }
+        }
+        buf[f * 2] = l;
+        buf[f * 2 + 1] = r;
     }
 }
 
@@ -272,47 +290,61 @@ void AxionFxEngine::setParameter(int32_t paramId, int32_t value) {
 
         case PARAM_COMPRESSOR_ENABLE:
             mCompressor.setEnabled(value != 0);
+            mCompressorHigh.setEnabled(value != 0);
             break;
         case PARAM_COMPRESSOR_THRESHOLD:
             mCompressor.setThreshold(static_cast<float>(value) / 100.0f);
+            mCompressorHigh.setThreshold(static_cast<float>(value) / 100.0f);
             break;
         case PARAM_COMPRESSOR_RATIO:
             mCompressor.setRatio(static_cast<float>(value) / 100.0f);
+            mCompressorHigh.setRatio(static_cast<float>(value) / 100.0f);
             break;
         case PARAM_COMPRESSOR_ATTACK:
             mCompressor.setAttack(static_cast<float>(value) / 10.0f);
+            mCompressorHigh.setAttack(static_cast<float>(value) / 10.0f);
             break;
         case PARAM_COMPRESSOR_RELEASE:
             mCompressor.setRelease(static_cast<float>(value));
+            mCompressorHigh.setRelease(static_cast<float>(value));
             break;
         case PARAM_COMPRESSOR_KNEE:
             mCompressor.setKnee(static_cast<float>(value) / 100.0f);
+            mCompressorHigh.setKnee(static_cast<float>(value) / 100.0f);
             break;
         case PARAM_COMPRESSOR_MAKEUP:
             mCompressor.setMakeupGain(static_cast<float>(value) / 100.0f);
+            mCompressorHigh.setMakeupGain(static_cast<float>(value) / 100.0f);
             break;
 
         case PARAM_TUBE_ENABLE:
             mTubeSimulator.setEnabled(value != 0);
+            mTubeSimulatorHigh.setEnabled(value != 0);
             break;
         case PARAM_TUBE_DRIVE:
             mTubeSimulator.setDrive(static_cast<float>(value) / 100.0f);
+            mTubeSimulatorHigh.setDrive(static_cast<float>(value) / 100.0f);
             break;
         case PARAM_TUBE_MIX:
             mTubeSimulator.setMix(static_cast<float>(value) / 100.0f);
+            mTubeSimulatorHigh.setMix(static_cast<float>(value) / 100.0f);
             break;
 
         case PARAM_AGC_ENABLE:
             mAgc.setEnabled(value != 0);
+            mAgcHigh.setEnabled(value != 0);
             break;
         case PARAM_AGC_TARGET:
             mAgc.setTargetLevel(static_cast<float>(value) / 100.0f);
+            mAgcHigh.setTargetLevel(static_cast<float>(value) / 100.0f);
             break;
         case PARAM_AGC_MAX_GAIN:
             mAgc.setMaxGain(static_cast<float>(value) / 100.0f);
+            mAgcHigh.setMaxGain(static_cast<float>(value) / 100.0f);
             break;
         case PARAM_AGC_SPEED:
             mAgc.setSpeed(static_cast<float>(value));
+            mAgcHigh.setSpeed(static_cast<float>(value));
             break;
 
         case PARAM_CROSSFEED_ENABLE:
