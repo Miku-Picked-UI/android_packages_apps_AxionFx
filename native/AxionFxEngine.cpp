@@ -174,19 +174,33 @@ void AxionFxEngine::process(float* in, float* out, int samples) {
 }
 
 void AxionFxEngine::applyOutputGain(float* buf, int frames, bool softClip) {
-    if (mOutputGain == 1.0f && mPanL == 1.0f && mPanR == 1.0f) {
+    const bool unityGain = (mOutputGain == 1.0f && mPanL == 1.0f && mPanR == 1.0f);
+    if (unityGain && !softClip) {
         return;
     }
     const float gainL = mOutputGain * mPanL;
     const float gainR = mOutputGain * mPanR;
+    // Monotonic C1-continuous soft-clipper: unity up to 0.90, smoothly asymptotes to 0.99
+    // (replaces the previous inverted 1 - x/(x+1) formula that wavefolded peaks > 1.0).
+    constexpr float kKnee = 0.90f;
+    constexpr float kHead = 0.09f;
+    auto clipSample = [](float s) -> float {
+        if (s > kKnee) {
+            float x = (s - kKnee) / kHead;
+            return kKnee + kHead * (x / (1.0f + x));
+        }
+        if (s < -kKnee) {
+            float x = (-s - kKnee) / kHead;
+            return -(kKnee + kHead * (x / (1.0f + x)));
+        }
+        return s;
+    };
     for (int f = 0; f < frames; ++f) {
-        float l = buf[f * 2] * gainL;
-        float r = buf[f * 2 + 1] * gainR;
+        float l = unityGain ? buf[f * 2] : (buf[f * 2] * gainL);
+        float r = unityGain ? buf[f * 2 + 1] : (buf[f * 2 + 1] * gainR);
         if (softClip) {
-            if (l > 1.0f) { float x = l - 1.0f; l = 1.0f - x / (x + 1.0f); }
-            else if (l < -1.0f) { float x = -l - 1.0f; l = -(1.0f - x / (x + 1.0f)); }
-            if (r > 1.0f) { float x = r - 1.0f; r = 1.0f - x / (x + 1.0f); }
-            else if (r < -1.0f) { float x = -r - 1.0f; r = -(1.0f - x / (x + 1.0f)); }
+            l = clipSample(l);
+            r = clipSample(r);
         }
         buf[f * 2] = l;
         buf[f * 2 + 1] = r;
