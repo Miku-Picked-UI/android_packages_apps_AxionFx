@@ -118,17 +118,6 @@ void Biquad::setPassthrough() {
     mA2 = 0.0f;
 }
 
-float Biquad::process(float input) {
-    float output = mB0 * input + mB1 * mX1 + mB2 * mX2 - mA1 * mY1 - mA2 * mY2;
-
-    mX2 = mX1;
-    mX1 = input;
-    mY2 = mY1;
-    mY1 = output;
-
-    return output;
-}
-
 void Biquad::reset() {
     mX1 = 0.0f;
     mX2 = 0.0f;

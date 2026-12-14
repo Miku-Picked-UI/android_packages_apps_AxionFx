@@ -91,7 +91,9 @@ void Limiter::process(float* buffer, int frames) {
 
         mDelayL[mDelayPos] = inL;
         mDelayR[mDelayPos] = inR;
-        mDelayPos = (mDelayPos + 1) % mLookaheadSamples;
+        if (++mDelayPos >= mLookaheadSamples) {
+            mDelayPos = 0;
+        }
 
         buffer[f * 2] = outL;
         buffer[f * 2 + 1] = outR;

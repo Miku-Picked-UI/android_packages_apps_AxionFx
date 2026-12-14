@@ -54,6 +54,8 @@ private:
     int mSampleRate;
 
     float mBandGainDb[FIR_NUM_BANDS];
+    int mActiveBands[FIR_NUM_BANDS] = {};
+    int mActiveBandCount = 0;
 
     std::vector<BiquadCoeffs> mCoeffs;
     std::vector<BiquadState> mStateL;

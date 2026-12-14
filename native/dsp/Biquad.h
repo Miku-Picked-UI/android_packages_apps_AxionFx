@@ -32,7 +32,16 @@ class Biquad {
 public:
     void configure(BiquadType type, float sampleRate, float freq, float gainDb, float q);
     void setPassthrough();
-    float process(float input);
+    inline float process(float input) {
+        float output = mB0 * input + mB1 * mX1 + mB2 * mX2 - mA1 * mY1 - mA2 * mY2;
+
+        mX2 = mX1;
+        mX1 = input;
+        mY2 = mY1;
+        mY1 = output;
+
+        return output;
+    }
     void reset();
 
 private:

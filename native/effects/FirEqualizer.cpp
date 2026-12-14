@@ -75,8 +75,12 @@ void FirEqualizer::setBandGain(int band, float dB) {
 }
 
 void FirEqualizer::rebuildFilter() {
+    mActiveBandCount = 0;
     for (int i = 0; i < FIR_NUM_BANDS; ++i) {
-        mCoeffs[i] = peakingEq(mSampleRate, FIR_FREQS[i], 1.4f, mBandGainDb[i]);
+        if (std::fabs(mBandGainDb[i]) >= 0.05f) {
+            mCoeffs[i] = peakingEq(mSampleRate, FIR_FREQS[i], 1.4f, mBandGainDb[i]);
+            mActiveBands[mActiveBandCount++] = i;
+        }
     }
     mFilterDirty = false;
 }
@@ -84,12 +88,14 @@ void FirEqualizer::rebuildFilter() {
 void FirEqualizer::process(float* buffer, int frames) {
     if (!mEnabled || frames <= 0) return;
     if (mFilterDirty) rebuildFilter();
+    if (mActiveBandCount == 0) return;
 
     for (int f = 0; f < frames; ++f) {
         float L = buffer[f * 2];
         float R = buffer[f * 2 + 1];
 
-        for (int b = 0; b < FIR_NUM_BANDS; ++b) {
+        for (int idx = 0; idx < mActiveBandCount; ++idx) {
+            const int b = mActiveBands[idx];
             L = processBiquad(mStateL[b], mCoeffs[b], L);
             R = processBiquad(mStateR[b], mCoeffs[b], R);
         }
@@ -104,6 +110,7 @@ void FirEqualizer::setEnabled(bool enabled) { mEnabled = enabled; }
 void FirEqualizer::reset() {
     std::memset(mStateL.data(), 0, FIR_NUM_BANDS * sizeof(BiquadState));
     std::memset(mStateR.data(), 0, FIR_NUM_BANDS * sizeof(BiquadState));
+    mActiveBandCount = 0;
     mFilterDirty = true;
 }
 

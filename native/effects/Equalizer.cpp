@@ -29,6 +29,7 @@ void Equalizer::configure(float sampleRate) {
     for (int i = 0; i < NUM_BANDS; i++) {
         updateBand(i);
     }
+    rebuildActiveBands();
 }
 
 void Equalizer::setBandLevel(int band, float dB) {
@@ -36,6 +37,7 @@ void Equalizer::setBandLevel(int band, float dB) {
     dB = std::clamp(dB, MIN_GAIN_DB, MAX_GAIN_DB);
     mBandLevels[band] = dB;
     updateBand(band);
+    rebuildActiveBands();
 }
 
 void Equalizer::setLegacyBandLevel(int band, float dB) {
@@ -60,14 +62,24 @@ void Equalizer::updateBand(int band) {
     }
 }
 
+void Equalizer::rebuildActiveBands() {
+    mActiveBandCount = 0;
+    for (int i = 0; i < NUM_BANDS; i++) {
+        if (std::fabs(mBandLevels[i]) >= 0.05f) {
+            mActiveBands[mActiveBandCount++] = i;
+        }
+    }
+}
+
 void Equalizer::process(float* buffer, int frames) {
-    if (!mEnabled) return;
+    if (!mEnabled || mActiveBandCount == 0 || frames <= 0) return;
 
     for (int f = 0; f < frames; f++) {
         float left = buffer[f * 2];
         float right = buffer[f * 2 + 1];
 
-        for (int b = 0; b < NUM_BANDS; b++) {
+        for (int idx = 0; idx < mActiveBandCount; idx++) {
+            const int b = mActiveBands[idx];
             left = mFiltersL[b].process(left);
             right = mFiltersR[b].process(right);
         }
@@ -87,6 +99,7 @@ void Equalizer::reset() {
         mFiltersR[i].reset();
         mBandLevels[i] = 0.0f;
     }
+    mActiveBandCount = 0;
 }
 
 }  // namespace axionfx

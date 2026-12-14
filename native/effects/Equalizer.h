@@ -48,10 +48,13 @@ public:
 
 private:
     void updateBand(int band);
+    void rebuildActiveBands();
 
     bool mEnabled = false;
     float mSampleRate = 48000.0f;
     float mBandLevels[NUM_BANDS] = {};
+    int mActiveBands[NUM_BANDS] = {};
+    int mActiveBandCount = 0;
     Biquad mFiltersL[NUM_BANDS];
     Biquad mFiltersR[NUM_BANDS];
 };
